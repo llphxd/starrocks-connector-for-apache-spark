@@ -22,69 +22,68 @@ package com.starrocks.connector.spark.sql.schema;
 import com.starrocks.connector.spark.sql.conf.SimpleStarRocksConfig;
 import com.starrocks.connector.spark.sql.conf.StarRocksConfigBase;
 import org.apache.spark.sql.types.DataTypes;
-import org.apache.spark.sql.types.Metadata;
 import org.apache.spark.sql.types.StructField;
 import org.apache.spark.sql.types.StructType;
-import org.junit.Assert;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 public class InferSchemaTest {
 
     @Test
-    public void testStructOverridePreservesComment() {
-        List<StarRocksField> fields = Arrays.asList(
-                new StarRocksField("identifier", "struct", 1, null, null, null, "nested identifier")
-        );
-        StarRocksSchema schema = new StarRocksSchema(fields);
-
-        Map<String, String> options = new HashMap<>();
-        options.put(StarRocksConfigBase.KEY_COLUMN_TYPES,
+    public void testStructOverridePreservesSourceComment() {
+        StarRocksSchema schema = new StarRocksSchema(Collections.singletonList(
+                new StarRocksField("identifier", "struct", 1, null, null, null, "nested identifier")));
+        Map<String, String> options = Collections.singletonMap(StarRocksConfigBase.KEY_COLUMN_TYPES,
                 "`identifier` STRUCT<`type`: STRING, `id`: STRING>");
-        SimpleStarRocksConfig config = new SimpleStarRocksConfig(options);
 
-        StructType result = InferSchema.inferSchema(schema, config);
+        StructType result = InferSchema.inferSchema(schema, new SimpleStarRocksConfig(options));
+        StructField identifier = result.apply("identifier");
 
-        Assert.assertEquals("nested identifier", result.apply("identifier").metadata().getString("comment"));
+        assertEquals("nested identifier", identifier.getComment().get());
+        assertTrue(identifier.dataType() instanceof StructType);
+        StructType identifierType = (StructType) identifier.dataType();
+        assertEquals(DataTypes.StringType, identifierType.apply("type").dataType());
+        assertEquals(DataTypes.StringType, identifierType.apply("id").dataType());
     }
 
     @Test
-    public void testStructOverrideApplied() {
-        List<StarRocksField> fields = Arrays.asList(
-                new StarRocksField("purpose_id", "varchar", 0, null, null, null),
-                new StarRocksField("identifier", "struct", 1, null, null, null)
-        );
-        StarRocksSchema schema = new StarRocksSchema(fields);
-
+    public void testExplicitColumnCommentsTakePrecedence() {
+        StarRocksSchema schema = new StarRocksSchema(Arrays.asList(
+                new StarRocksField("user_id", "bigint", 1, null, null, null, "source user id"),
+                new StarRocksField("email", "varchar", 2, null, null, null, "source email")
+        ));
         Map<String, String> options = new HashMap<>();
         options.put(StarRocksConfigBase.KEY_COLUMN_TYPES,
-                "`identifier` STRUCT<`type`: STRING, `id`: STRING>");
-        SimpleStarRocksConfig config = new SimpleStarRocksConfig(options);
+                "user_id BIGINT COMMENT 'configured user id', email STRING COMMENT ''");
 
-        StructType result = InferSchema.inferSchema(schema, config);
-        StructField identifier = result.apply("identifier");
-        Assert.assertTrue(identifier.dataType() instanceof StructType);
-        StructType identifierType = (StructType) identifier.dataType();
-        Assert.assertEquals(DataTypes.StringType, identifierType.apply("type").dataType());
-        Assert.assertEquals(DataTypes.StringType, identifierType.apply("id").dataType());
+        StructType result = InferSchema.inferSchema(schema, new SimpleStarRocksConfig(options));
+
+        assertEquals("configured user id", result.apply("user_id").getComment().get());
+        assertEquals("", result.apply("email").getComment().get());
     }
 
     @Test
     public void testColumnCommentInMetadata() {
         List<StarRocksField> fields = Arrays.asList(
                 new StarRocksField("user_id", "bigint", 1, null, null, null, "user id"),
-                new StarRocksField("email", "varchar", 2, null, null, null, null)
+                new StarRocksField("email", "varchar", 2, null, null, null, null),
+                new StarRocksField("name", "varchar", 3, null, null, null, "")
         );
         StarRocksSchema schema = new StarRocksSchema(fields);
 
         StructType result = InferSchema.inferSchema(schema, new SimpleStarRocksConfig(new HashMap<>()));
 
-        Assert.assertEquals("user id", result.apply("user_id").metadata().getString("comment"));
-        Assert.assertEquals(Metadata.empty(), result.apply("email").metadata());
+        assertEquals("user id", result.apply("user_id").getComment().get());
+        assertTrue(result.apply("email").getComment().isEmpty());
+        assertTrue(result.apply("name").getComment().isEmpty());
     }
 }
 
